@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+
+{% block title %}Verification Status{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>Verification status</h1>
+
+  {% if session_record %}
+    <p><strong>Student:</strong> {{ student.full_name }}</p>
+    <p><strong>Current state:</strong> {{ status }}</p>
+    <p><strong>Record match:</strong> {{ 'Yes' if session_record.record_match else 'No' }}</p>
+    <p><strong>Reason:</strong> {{ session_record.reason }}</p>
+  {% else %}
+    <p>No verification session has been created yet.</p>
+  {% endif %}
+
+  {% if student.status == 'PENDING' %}
+    <p>Your registration has passed the automated record match and is awaiting final approval.</p>
+    <p>Face scanning is not configured in this prototype. Your school administrator will complete the approved non-biometric review.</p>
+  {% elif student.status == 'MANUAL REVIEW' %}
+    <p>Your information needs manual review. The school administrator will check the record and decide the next step.</p>
+  {% elif student.status == 'VERIFIED' %}
+    <p>Your account is verified and you may access the marketplace.</p>
+  {% elif student.status == 'REJECTED' %}
+    <p>Your registration was rejected. Contact the school administrator for the reason and available review route.</p>
+  {% elif student.status == 'SUSPENDED' %}
+    <p>Your account is temporarily suspended. Contact the school administrator to resolve this.</p>
+  {% endif %}
+
+  {% if verification_history %}
+    <h2>Verification history</h2>
+    <table class="data-table">
+      <thead>
+        <tr><th>Date</th><th>Status</th><th>Record match</th><th>Reason</th><th>Reviewed by</th></tr>
+      </thead>
+      <tbody>
+        {% for entry in verification_history %}
+          <tr>
+            <td>{{ entry.created_at.strftime('%Y-%m-%d %H:%M UTC') if entry.created_at else 'Unknown' }}</td>
+            <td>{{ entry.status }}</td>
+            <td>{{ 'Yes' if entry.record_match else 'No' }}</td>
+            <td>{{ entry.reason or 'No reason recorded.' }}</td>
+            <td>{{ reviewers.get(entry.reviewed_by, 'Not reviewed') if entry.reviewed_by else 'Not reviewed' }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+
+  <div class="actions">
+    <a class="button secondary" href="{{ url_for('student_profile') }}">Back to profile</a>
+  </div>
+</section>
+{% endblock %}

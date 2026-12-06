@@ -1,0 +1,21 @@
+{% extends 'base.html' %}
+
+{% block title %}Student profile{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>{{ student.full_name }}'s profile</h1>
+  <ul class="profile-list">
+    <li><strong>Student ID:</strong> {{ student.student_id }}</li>
+    <li><strong>Role:</strong> {{ student.role }}</li>
+    <li><strong>Account status:</strong> {{ student.status }}</li>
+    <li><strong>School:</strong> {{ school.name if school else 'Unknown school' }}</li>
+  </ul>
+
+  <div class="actions">
+    <a class="button primary" href="{{ url_for('student_verification_status') }}">Check verification</a>
+    <a class="button secondary" href="{{ url_for('student_marketplace') }}">Open marketplace</a>
+    <a class="button secondary" href="{{ url_for('student_face_verification') }}">Face verification</a>
+  </div>
+</section>
+{% endblock %}

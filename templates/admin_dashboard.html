@@ -1,0 +1,319 @@
+{% extends 'base.html' %}
+
+{% block title %}School Admin Dashboard{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>School Dashboard</h1>
+  <p>Reviewing student accounts for your assigned school only.</p>
+  <div class="stats">
+    <div class="stat-card"><strong>{{ pending_count }}</strong><span>Pending</span></div>
+    <div class="stat-card"><strong>{{ manual_review_count }}</strong><span>Manual review</span></div>
+    <div class="stat-card"><strong>{{ verified_count }}</strong><span>Verified</span></div>
+  </div>
+  <p><a class="button secondary" href="{{ url_for('admin_audit_logs') }}">View school audit log</a></p>
+
+  <h2>Set up official student records</h2>
+  <p>Verification uses official records supplied by your school. Import records only when authorized to handle them. Data is kept separate by school.</p>
+  <p><a class="button secondary" href="{{ url_for('admin_records_template') }}">Download CSV template</a></p>
+  <form method="post" action="{{ url_for('admin_import_students') }}" enctype="multipart/form-data" class="upload-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="file" name="students_csv" accept=".csv" required>
+    <button class="button primary" type="submit">Import CSV</button>
+  </form>
+
+  <h3>Add one official record</h3>
+  <form method="post" action="{{ url_for('admin_add_student_record') }}" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>
+      Student full name
+      <input type="text" name="full_name" required>
+    </label>
+    <label>
+      Student ID
+      <input type="text" name="student_id" required>
+    </label>
+    <label>
+      School index number
+      <input type="text" name="index_number" required>
+    </label>
+    <label>
+      Class / Form
+      <input type="text" name="form_class" required>
+    </label>
+    <label>
+      Course / Subject
+      <input type="text" name="course" required>
+    </label>
+    <label>
+      House
+      <input type="text" name="house" required>
+    </label>
+    <label>
+      Guardian phone on school record
+      <input type="tel" name="guardian_phone" required>
+    </label>
+    <div class="full-width">
+      <button class="button primary" type="submit">Add official record</button>
+    </div>
+  </form>
+
+  <h3>Official records ({{ official_record_pagination.total }})</h3>
+  <p>Page {{ official_record_pagination.page }} of {{ official_record_pagination.pages or 1 }} ({{ official_record_pagination.total }} total records)</p>
+  <table class="data-table">
+    <thead>
+      <tr><th>Student name</th><th>Student ID</th><th>Index number</th><th>Class / Form</th><th>Course / Subject</th><th>House</th><th>Correction</th></tr>
+    </thead>
+    <tbody>
+      {% for record in official_records %}
+        <tr>
+          <td>{{ record.full_name }}</td>
+          <td>{{ record.student_id or 'Needs update' }}</td>
+          <td>{{ record.index_number }}</td>
+          <td>{{ record.form_class }}</td>
+          <td>{{ record.course or 'Needs update' }}</td>
+          <td>{{ record.house }}</td>
+          <td>
+            <details>
+              <summary>Correct record</summary>
+              <form method="post" action="{{ url_for('admin_update_student_record', record_id=record.id) }}" class="form-grid">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label>
+                  Student full name
+                  <input type="text" name="full_name" maxlength="150" value="{{ record.full_name }}" required>
+                </label>
+                <label>
+                  Student ID
+                  <input type="text" name="student_id" maxlength="80" value="{{ record.student_id or '' }}" required>
+                </label>
+                <label>
+                  School index number
+                  <input type="text" name="index_number" maxlength="80" value="{{ record.index_number }}" required>
+                </label>
+                <label>
+                  Class / Form
+                  <input type="text" name="form_class" maxlength="80" value="{{ record.form_class }}" required>
+                </label>
+                <label>
+                  Course / Subject
+                  <input type="text" name="course" maxlength="120" value="{{ record.course or '' }}" required>
+                </label>
+                <label>
+                  House
+                  <input type="text" name="house" maxlength="80" value="{{ record.house }}" required>
+                </label>
+                <label>
+                  Guardian phone
+                  <input type="tel" name="guardian_phone" maxlength="40" value="{{ record.guardian_phone }}" required>
+                </label>
+                <label class="full-width">
+                  Correction reason
+                  <input type="text" name="reason" minlength="10" maxlength="500" required>
+                </label>
+                <button type="submit">Save correction</button>
+              </form>
+            </details>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7">No official records have been added for this school yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <nav aria-label="Official student record pages">
+    {% if official_record_pagination.has_prev %}
+      <a href="{{ url_for('admin_dashboard', records_page=official_record_pagination.prev_num, page=student_pagination.page, q=search_term, status=status_filter) }}">Previous records</a>
+    {% endif %}
+    {% if official_record_pagination.has_next %}
+      <a href="{{ url_for('admin_dashboard', records_page=official_record_pagination.next_num, page=student_pagination.page, q=search_term, status=status_filter) }}">Next records</a>
+    {% endif %}
+  </nav>
+
+  <h2>School marketplace products</h2>
+  <p>Products are visible only to verified students at your school. Stock is checked when students add or update cart quantities; the cart does not reserve stock.</p>
+  <form method="post" action="{{ url_for('admin_add_product') }}" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>
+      Product name
+      <input type="text" name="name" maxlength="120" required>
+    </label>
+    <label>
+      Price
+      <input type="number" name="price" min="0.01" max="99999999.99" step="0.01" required>
+    </label>
+    <label>
+      Available stock
+      <input type="number" name="stock_quantity" min="0" max="1000000" step="1" required>
+    </label>
+    <label class="full-width">
+      Description
+      <textarea name="description" maxlength="1000" rows="3"></textarea>
+    </label>
+    <div class="full-width">
+      <button class="button primary" type="submit">Add product</button>
+    </div>
+  </form>
+
+  <table class="data-table">
+    <thead>
+      <tr><th>Product</th><th>Price</th><th>Stock</th><th>Status</th><th>Action</th></tr>
+    </thead>
+    <tbody>
+      {% for product in marketplace_products %}
+        <tr>
+          <td>
+            <form method="post" action="{{ url_for('admin_update_product', product_id=product.id) }}" class="form-grid">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <label>
+                Name
+                <input type="text" name="name" maxlength="120" value="{{ product.name }}" required>
+              </label>
+              <label>
+                Price
+                <input type="number" name="price" min="0.01" max="99999999.99" step="0.01" value="{{ '%.2f'|format(product.price) }}" required>
+              </label>
+              <label>
+                Stock
+                <input type="number" name="stock_quantity" min="0" max="1000000" step="1" value="{{ product.stock_quantity }}" required>
+              </label>
+              <label class="full-width">
+                Description
+                <textarea name="description" maxlength="1000" rows="2">{{ product.description }}</textarea>
+              </label>
+              <button type="submit">Save changes</button>
+            </form>
+          </td>
+          <td>{{ '%.2f'|format(product.price) }}</td>
+          <td>{{ product.stock_quantity }}</td>
+          <td>{{ 'Active' if product.is_active else 'Inactive' }}</td>
+          <td>
+            <form method="post" action="{{ url_for('admin_toggle_product_availability', product_id=product.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit">{{ 'Deactivate' if product.is_active else 'Activate' }}</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5">No marketplace products have been added for this school.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>Student accounts</h2>
+  <form method="get" action="{{ url_for('admin_dashboard') }}" class="form-grid">
+    <label>
+      Search name, student ID, index number, or class
+      <input type="search" name="q" maxlength="100" value="{{ search_term }}">
+    </label>
+    <label>
+      Filter by status
+      <select name="status">
+        <option value="">All statuses</option>
+        {% for status_option in ['PENDING', 'MANUAL REVIEW', 'VERIFIED', 'REJECTED', 'SUSPENDED'] %}
+          <option value="{{ status_option }}" {% if status_filter == status_option %}selected{% endif %}>{{ status_option }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Search students</button>
+  </form>
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>Student ID</th>
+        <th>Index number</th>
+        <th>Class / Course / House</th>
+        <th>Status</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for student in students %}
+        {% if student.role == 'student' %}
+          <tr>
+            <td>{{ student.full_name }}</td>
+            <td>{{ student.student_id }}</td>
+            <td>{{ student.index_number }}</td>
+            {% set details = registration_details.get(student.id) %}
+            <td>
+              {% if details %}
+                {{ details.form_class }} / {{ details.course }} / {{ details.house }}
+                <details>
+                  <summary>Verification details and history</summary>
+                  <p><strong>Guardian phone:</strong> {{ details.guardian_phone }}</p>
+                  {% for entry in verification_history.get(student.id, []) %}
+                    <p>
+                      {{ entry.created_at.strftime('%Y-%m-%d %H:%M UTC') if entry.created_at else 'Unknown date' }}
+                      — {{ entry.status }}{% if entry.reviewed_by %}, reviewed by {{ reviewer_names.get(entry.reviewed_by, 'school administrator') }}{% endif %}:
+                      {{ entry.reason or 'No reason recorded.' }}
+                    </p>
+                  {% else %}
+                    <p>No verification history is available.</p>
+                  {% endfor %}
+                </details>
+              {% else %}
+                N/A
+              {% endif %}
+            </td>
+            <td>{{ student.status }}</td>
+            <td>
+              <form method="post" action="{{ url_for('admin_approve_student', user_id=student.id) }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="approve">
+                <label>
+                  Review reason
+                  <input type="text" name="reason" minlength="10" maxlength="500" required>
+                </label>
+                <button type="submit">Approve</button>
+              </form>
+              <form method="post" action="{{ url_for('admin_approve_student', user_id=student.id) }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="manual_review">
+                <label>
+                  Review reason
+                  <input type="text" name="reason" minlength="10" maxlength="500" required>
+                </label>
+                <button type="submit">Review</button>
+              </form>
+              <form method="post" action="{{ url_for('admin_approve_student', user_id=student.id) }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="reject">
+                <label>
+                  Review reason
+                  <input type="text" name="reason" minlength="10" maxlength="500" required>
+                </label>
+                <button type="submit">Reject</button>
+              </form>
+              {% if student.status == 'SUSPENDED' %}
+                {% set recovery_action = 'reactivate' %}
+                {% set recovery_label = 'Reactivate' %}
+              {% else %}
+                {% set recovery_action = 'suspend' %}
+                {% set recovery_label = 'Suspend' %}
+              {% endif %}
+              <form method="post" action="{{ url_for('admin_approve_student', user_id=student.id) }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="{{ recovery_action }}">
+                <label>
+                  Review reason
+                  <input type="text" name="reason" minlength="10" maxlength="500" required>
+                </label>
+                <button type="submit">{{ recovery_label }}</button>
+              </form>
+            </td>
+          </tr>
+        {% endif %}
+      {% endfor %}
+    </tbody>
+  </table>
+  <nav aria-label="Student account pages">
+    {% if student_pagination.has_prev %}
+      <a href="{{ url_for('admin_dashboard', page=student_pagination.prev_num, records_page=official_record_pagination.page, q=search_term, status=status_filter) }}">Previous students</a>
+    {% endif %}
+    <span>Page {{ student_pagination.page }} of {{ student_pagination.pages or 1 }} ({{ student_pagination.total }} matching students)</span>
+    {% if student_pagination.has_next %}
+      <a href="{{ url_for('admin_dashboard', page=student_pagination.next_num, records_page=official_record_pagination.page, q=search_term, status=status_filter) }}">Next students</a>
+    {% endif %}
+  </nav>
+</section>
+{% endblock %}

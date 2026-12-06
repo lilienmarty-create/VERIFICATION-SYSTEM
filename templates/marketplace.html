@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+
+{% block title %}School Marketplace{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>{{ student.full_name }}'s School Marketplace</h1>
+  <p>Products listed below are offered by your school. Adding an item to your cart does not place an order or reserve stock.</p>
+  <p><a class="button secondary" href="{{ url_for('student_cart') }}">View cart ({{ cart_count }})</a></p>
+
+  <table class="data-table">
+    <thead>
+      <tr><th>Product</th><th>Description</th><th>Price</th><th>Stock</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for product in products %}
+        <tr>
+          <td>{{ product.name }}</td>
+          <td>{{ product.description or 'No description provided.' }}</td>
+          <td>{{ '%.2f'|format(product.price) }}</td>
+          <td>{{ product.stock_quantity }}</td>
+          <td>
+            {% if product.stock_quantity > 0 %}
+              <form method="post" action="{{ url_for('student_cart_add', product_id=product.id) }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label>
+                  Quantity
+                  <input type="number" name="quantity" min="1" max="{{ product.stock_quantity }}" value="1" required>
+                </label>
+                <button class="button primary" type="submit">Add to cart</button>
+              </form>
+            {% else %}
+              <span>Out of stock</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5">Your school has not added any products yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

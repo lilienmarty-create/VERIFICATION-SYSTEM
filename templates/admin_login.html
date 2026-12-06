@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+
+{% block title %}School Admin Login{% endblock %}
+
+{% block content %}
+<section class="panel narrow">
+  <h1>School Admin Login</h1>
+  <form method="post" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>
+      Email address
+      <input type="email" name="email" required>
+    </label>
+
+    <label>
+      Password
+      <input type="password" name="password" required>
+    </label>
+
+    <div class="full-width">
+      <button class="button primary" type="submit">Log in</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

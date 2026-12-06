@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+
+{% block title %}School Audit Log{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>School audit log</h1>
+  <p>Showing only administrative events for your assigned school. Sensitive form values and credentials should not be recorded here.</p>
+  <table class="data-table">
+    <thead>
+      <tr><th>Date</th><th>Actor</th><th>Action</th><th>Details</th></tr>
+    </thead>
+    <tbody>
+      {% for entry in pagination.items %}
+        <tr>
+          <td>{{ entry.created_at.strftime('%Y-%m-%d %H:%M UTC') if entry.created_at else 'Unknown date' }}</td>
+          <td>{{ actor_names.get(entry.actor_id, 'Unknown administrator') }}</td>
+          <td>{{ entry.action }}</td>
+          <td>{{ entry.details or 'No details recorded.' }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4">No audit events have been recorded for this school.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <nav aria-label="Audit log pages">
+    {% if pagination.has_prev %}
+      <a href="{{ url_for('admin_audit_logs', page=pagination.prev_num) }}">Previous</a>
+    {% endif %}
+    <span>Page {{ pagination.page }} of {{ pagination.pages or 1 }}</span>
+    {% if pagination.has_next %}
+      <a href="{{ url_for('admin_audit_logs', page=pagination.next_num) }}">Next</a>
+    {% endif %}
+  </nav>
+  <p><a class="button secondary" href="{{ url_for('admin_dashboard') }}">Back to dashboard</a></p>
+</section>
+{% endblock %}

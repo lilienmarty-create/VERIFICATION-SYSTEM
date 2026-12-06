@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: student-identity-demo
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app
+    healthCheckPath: /healthz
+    envVars:
+      - key: APP_ENV
+        value: demo
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEMO_PLATFORM_ADMIN_PASSWORD
+        generateValue: true
+      - key: DEMO_SCHOOL_ADMIN_PASSWORD
+        generateValue: true
+      - key: DEMO_STUDENT_PASSWORD
+        generateValue: true
+      - key: DATABASE_URL
+        value: sqlite:////tmp/student_identity_demo.db
+      - key: RATELIMIT_STORAGE_URI
+        value: memory://
+      - key: PYTHON_VERSION
+        value: 3.11.11

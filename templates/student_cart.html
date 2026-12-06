@@ -1,0 +1,51 @@
+{% extends 'base.html' %}
+
+{% block title %}Your Cart{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>Your Cart</h1>
+  <p>This cart is not an order. Stock is not reserved, and payment or checkout is not available yet.</p>
+  <p><a class="button secondary" href="{{ url_for('student_marketplace') }}">Continue shopping</a></p>
+
+  <table class="data-table">
+    <thead>
+      <tr><th>Product</th><th>Price</th><th>Quantity</th><th>Subtotal</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for entry in cart_entries %}
+        <tr>
+          <td>
+            {{ entry.product.name }}
+            {% if not entry.product.is_active or entry.product.stock_quantity < 1 %}
+              <span>(currently unavailable)</span>
+            {% endif %}
+          </td>
+          <td>{{ '%.2f'|format(entry.product.price) }}</td>
+          <td>
+            {% if entry.product.is_active and entry.product.stock_quantity > 0 %}
+              <form method="post" action="{{ url_for('student_cart_update', item_id=entry.item.id) }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="number" name="quantity" min="1" max="{{ entry.product.stock_quantity }}" value="{{ entry.item.quantity }}" required>
+                <button type="submit">Update</button>
+              </form>
+            {% else %}
+              {{ entry.item.quantity }}
+            {% endif %}
+          </td>
+          <td>{{ '%.2f'|format(entry.subtotal) }}</td>
+          <td>
+            <form method="post" action="{{ url_for('student_cart_remove', item_id=entry.item.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit">Remove</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5">Your cart is empty.</td></tr>
+      {% endfor %}
+      <tr><th colspan="3">Total</th><th>{{ '%.2f'|format(total) }}</th><td></td></tr>
+    </tbody>
+  </table>
+</section>
+{% endblock %}

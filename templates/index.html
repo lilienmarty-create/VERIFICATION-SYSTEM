@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+
+{% block title %}BASEC Identity & Verification System{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <h1>Student Identity & Verification System</h1>
+  <p>Secure student onboarding for the BASEC-MARKETPLACE platform, with school-controlled records and optional non-biometric verification paths.</p>
+  <div class="actions">
+    <a class="button primary" href="{{ url_for('student_register') }}">Create Student Account</a>
+    <a class="button secondary" href="{{ url_for('student_login') }}">Student Login</a>
+    <a class="button secondary" href="{{ url_for('admin_login') }}">School Admin Login</a>
+  </div>
+</section>
+
+<section class="stats">
+  <div class="stat-card">
+    <strong>{{ school_count }}</strong>
+    <span>School profiles</span>
+  </div>
+  <div class="stat-card">
+    <strong>5</strong>
+    <span>Account states</span>
+  </div>
+  <div class="stat-card">
+    <strong>MySQL-ready</strong>
+    <span>Multi-school architecture</span>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>System highlights</h2>
+  <ul>
+    <li>Official school records are the trusted record source.</li>
+    <li>Face verification is optional and deliberately disabled unless school/legal approvals are complete.</li>
+    <li>Backend identity checks are enforced for student access.</li>
+    <li>School-level separation is enforced in admin and login flows.</li>
+    <li>Verification sessions and audit logs track sensitive actions.</li>
+  </ul>
+</section>
+{% endblock %}

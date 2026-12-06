@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+
+{% block title %}Final Face Verification{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>Final face verification</h1>
+  {% if provider_configured %}
+    <p>Smile ID sandbox credentials are configured, but the student flow is not connected yet. Do not submit real student information or images through this prototype.</p>
+  {% else %}
+    <p>Automated face scanning is not enabled. This system has no approved bank-style face-match and liveness provider connected, so it will not collect or compare a face image.</p>
+  {% endif %}
+  <p>No student can be approved automatically by face comparison. An authorized administrator must complete the school's non-biometric verification process.</p>
+
+  {% if student.status == 'VERIFIED' %}
+    <div class="flash success">Your school has completed verification. You can now sign in and access the marketplace.</div>
+  {% else %}
+    <p>Your registration is currently <strong>{{ student.status }}</strong>. A school administrator must complete the non-biometric review before marketplace access is allowed.</p>
+    {% if current_user.is_authenticated and current_user.id == student.id %}
+      <a class="button" href="{{ url_for('student_verification_status') }}">View verification status</a>
+    {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

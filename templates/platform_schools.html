@@ -1,0 +1,48 @@
+{% extends 'base.html' %}
+
+{% block title %}Manage Schools{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>Manage Schools</h1>
+  <p>Add each participating school and its first school administrator. School administrators can import and review records only for their own school.</p>
+
+  <h2>Add school</h2>
+  <form method="post" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>
+      School name
+      <input type="text" name="school_name" maxlength="150" required>
+    </label>
+    <label>
+      First administrator name
+      <input type="text" name="admin_name" maxlength="150" required>
+    </label>
+    <label>
+      Administrator email
+      <input type="email" name="admin_email" maxlength="120" required>
+    </label>
+    <label>
+      Temporary password (at least 12 characters)
+      <input type="password" name="admin_password" minlength="12" required>
+    </label>
+    <div class="full-width">
+      <button class="button primary" type="submit">Add school</button>
+    </div>
+  </form>
+
+  <h2>Participating schools</h2>
+  <table class="data-table">
+    <thead>
+      <tr><th>School</th><th>Status</th></tr>
+    </thead>
+    <tbody>
+      {% for school in schools %}
+        <tr><td>{{ school.name }}</td><td>{{ school.status }}</td></tr>
+      {% else %}
+        <tr><td colspan="2">No schools have been added.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

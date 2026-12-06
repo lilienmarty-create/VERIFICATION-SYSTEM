@@ -1,0 +1,83 @@
+{% extends 'base.html' %}
+
+{% block title %}Student Registration{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>Create Student Account</h1>
+  {% if not school %}
+    <p>First, choose the school whose official student records should be used for your verification.</p>
+
+    {% if schools %}
+      <form method="post" class="form-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>
+          School
+          <select name="school_id" required>
+            <option value="">Choose your school</option>
+            {% for available_school in schools %}
+              <option value="{{ available_school.id }}">{{ available_school.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <div class="full-width">
+          <button class="button primary" type="submit">Continue</button>
+        </div>
+      </form>
+    {% else %}
+      <p>No schools are currently available for registration. Please contact the platform administrator.</p>
+    {% endif %}
+  {% else %}
+    <p>Selected school: <strong>{{ school.name }}</strong> · <a href="{{ url_for('student_register') }}">Change school</a></p>
+    <p>Provide the information needed to match your account against this school's official records.</p>
+
+    <form method="post" action="{{ url_for('student_register_school', school_id=school.id) }}" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>
+        Full name
+        <input type="text" name="full_name" required>
+      </label>
+
+      <label>
+        Student ID
+        <input type="text" name="student_id" required>
+      </label>
+
+      <label>
+        Password
+        <input type="password" name="password" required>
+      </label>
+
+      <label>
+        Index number
+        <input type="text" name="index_number" required>
+      </label>
+
+      <label>
+        Class / Form
+        <input type="text" name="form_class" placeholder="Form 2" required>
+      </label>
+
+      <label>
+        Course / Subject
+        <input type="text" name="course" placeholder="Mathematics" required>
+      </label>
+
+      <label>
+        House
+        <input type="text" name="house" placeholder="House 1" required>
+      </label>
+
+      <label>
+        Parent / Guardian phone
+        <input type="tel" name="guardian_phone" required>
+      </label>
+
+      <div class="full-width">
+        <button class="button primary" type="submit">Submit registration</button>
+      </div>
+    </form>
+  {% endif %}
+</section>
+{% endblock %}
