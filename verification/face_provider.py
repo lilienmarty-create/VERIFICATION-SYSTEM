@@ -27,8 +27,24 @@ class FaceVerificationProvider(Protocol):
 
 def get_face_verification_provider() -> Optional[FaceVerificationProvider]:
     from flask import current_app
+    from urllib.parse import urlparse
 
-    configured = current_app.config.get('FACE_VERIFICATION_PROVIDER')
+    config = current_app.config
+    if (
+        config.get('APP_ENV') not in {'development', 'test', 'sandbox'}
+        or not config.get('FACE_SANDBOX_ENABLED')
+        or config.get('SMILE_ID_ENVIRONMENT') != 'sandbox'
+        or not config.get('FACE_SANDBOX_TEST_STUDENT_IDS')
+        or not config.get('FACE_CONSENT_VERSION')
+    ):
+        return None
+
+    for key in ('FACE_CALLBACK_URL', 'FACE_CONSENT_NOTICE_URL'):
+        value = config.get(key)
+        if not isinstance(value, str) or urlparse(value).scheme != 'https':
+            return None
+
+    configured = config.get('FACE_VERIFICATION_PROVIDER')
     if configured is not None:
         return configured
 

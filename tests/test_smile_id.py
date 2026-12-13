@@ -149,6 +149,22 @@ class SmileIDClientTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 SmileIDClient.from_environment()
 
+        with patch.dict(os.environ, {
+            'SMILE_ID_PARTNER_ID': '12345',
+            'SMILE_ID_API_KEY': 'sandbox-test-key',
+        }, clear=True):
+            with self.assertRaisesRegex(ValueError, 'SMILE_ID_ENVIRONMENT=sandbox'):
+                SmileIDClient.from_environment()
+
+    def test_constructor_rejects_non_sandbox_endpoint(self):
+        with self.assertRaisesRegex(ValueError, 'restricted to the Smile ID sandbox'):
+            SmileIDClient(
+                partner_id='12345',
+                api_key='sandbox-test-key',
+                base_url='https://api.smileidentity.com',
+                http_session=self.http,
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

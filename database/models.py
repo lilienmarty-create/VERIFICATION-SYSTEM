@@ -187,6 +187,7 @@ class FaceVerificationResult(db.Model):
     provider = db.Column(db.String(80), default='disabled')
     outcome = db.Column(db.String(40), default='DISABLED')
     reference = db.Column(db.String(200), nullable=True)
+    provider_job_id = db.Column(db.String(120), unique=True, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 

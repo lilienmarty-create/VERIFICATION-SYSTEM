@@ -49,9 +49,11 @@ class SmileIDClient:
         if not partner_id or not api_key:
             return None
 
-        environment = os.getenv('SMILE_ID_ENVIRONMENT', 'sandbox').strip().lower()
+        environment = os.getenv('SMILE_ID_ENVIRONMENT', '').strip().lower()
         if environment != 'sandbox':
-            raise ValueError('This integration only supports Smile ID sandbox testing.')
+            raise ValueError(
+                'Set SMILE_ID_ENVIRONMENT=sandbox to use this sandbox-only integration.'
+            )
         return cls(
             partner_id=partner_id,
             api_key=api_key,

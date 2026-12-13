@@ -20,6 +20,14 @@ class ProductionConfigTests(unittest.TestCase):
         env.pop('DEMO_PLATFORM_ADMIN_PASSWORD', None)
         env.pop('DEMO_SCHOOL_ADMIN_PASSWORD', None)
         env.pop('DEMO_STUDENT_PASSWORD', None)
+        env.pop('FACE_SANDBOX_ENABLED', None)
+        env.pop('FACE_SANDBOX_TEST_STUDENT_IDS', None)
+        env.pop('FACE_CONSENT_NOTICE_URL', None)
+        env.pop('FACE_CONSENT_VERSION', None)
+        env.pop('FACE_CALLBACK_URL', None)
+        env.pop('SMILE_ID_ENVIRONMENT', None)
+        env.pop('SMILE_ID_PARTNER_ID', None)
+        env.pop('SMILE_ID_API_KEY', None)
         env.update(environment)
         return subprocess.run(
             [sys.executable, '-c', code],
@@ -101,6 +109,61 @@ class ProductionConfigTests(unittest.TestCase):
         self.assertIn('ssl_verify_identity=true', result.stdout)
         self.assertIn('ssl_ca=', result.stdout)
         self.assertIn(Path(ca_file.name).name, result.stdout)
+
+    def test_sandbox_requires_hardened_host_and_explicit_provider_configuration(self):
+        with tempfile.NamedTemporaryFile(suffix='.pem') as ca_file:
+            ca_file.write(b'test-sandbox-ca-certificate')
+            ca_file.flush()
+            base_config = {
+                'APP_ENV': 'sandbox',
+                'SECRET_KEY': 's' * 40,
+                'DATABASE_URL': 'mysql://db.example.test/students',
+                'DATABASE_SSL_CA': ca_file.name,
+                'RATELIMIT_STORAGE_URI': 'rediss://redis.example.test:6379/0',
+            }
+            missing_face_opt_in = self.run_config_import(**base_config)
+            insecure_redis = self.run_config_import(
+                **{
+                    **base_config,
+                    'RATELIMIT_STORAGE_URI': 'redis://redis.example.test:6379/0',
+                },
+                FACE_SANDBOX_ENABLED='true',
+                SMILE_ID_ENVIRONMENT='sandbox',
+                SMILE_ID_PARTNER_ID='synthetic-partner',
+                SMILE_ID_API_KEY='synthetic-api-key',
+                FACE_SANDBOX_TEST_STUDENT_IDS='SANDBOX-TEST-001',
+                FACE_CONSENT_NOTICE_URL='https://sandbox.example.test/privacy',
+                FACE_CONSENT_VERSION='synthetic-sandbox-v1',
+                FACE_CALLBACK_URL=(
+                    'https://sandbox.example.test/api/face/smile-id/callback'
+                ),
+            )
+            valid_sandbox = self.run_config_import(
+                code=(
+                    'from config import Config; '
+                    'print(Config.APP_ENV); '
+                    'print(Config.SESSION_COOKIE_SECURE); '
+                    'print(Config.MAX_CONTENT_LENGTH)'
+                ),
+                **base_config,
+                FACE_SANDBOX_ENABLED='true',
+                SMILE_ID_ENVIRONMENT='sandbox',
+                SMILE_ID_PARTNER_ID='synthetic-partner',
+                SMILE_ID_API_KEY='synthetic-api-key',
+                FACE_SANDBOX_TEST_STUDENT_IDS='SANDBOX-TEST-001',
+                FACE_CONSENT_NOTICE_URL='https://sandbox.example.test/privacy',
+                FACE_CONSENT_VERSION='synthetic-sandbox-v1',
+                FACE_CALLBACK_URL=(
+                    'https://sandbox.example.test/api/face/smile-id/callback'
+                ),
+            )
+
+        self.assertIn('FACE_SANDBOX_ENABLED', missing_face_opt_in.stderr)
+        self.assertIn('TLS-enabled Redis', insecure_redis.stderr)
+        self.assertEqual(valid_sandbox.returncode, 0, valid_sandbox.stderr)
+        self.assertIn('sandbox', valid_sandbox.stdout)
+        self.assertIn('True', valid_sandbox.stdout)
+        self.assertIn(str(22 * 1024 * 1024), valid_sandbox.stdout)
 
     def test_demo_requires_secret_and_uses_only_synthetic_sqlite(self):
         demo_passwords = {
@@ -209,6 +272,42 @@ print("production import ok")
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('production import ok', result.stdout)
+
+    def test_sandbox_app_import_does_not_run_schema_changes(self):
+        with tempfile.NamedTemporaryFile(suffix='.pem') as ca_file:
+            ca_file.write(b'test-sandbox-ca-certificate')
+            ca_file.flush()
+            result = self.run_config_import(
+                code='''from unittest.mock import patch
+from database.models import db
+
+with patch.object(db, "create_all") as create_all, patch(
+    "database.migrations.upgrade_schema"
+) as upgrade_schema:
+    import app
+    create_all.assert_not_called()
+    upgrade_schema.assert_not_called()
+print("sandbox import ok")
+''',
+                APP_ENV='sandbox',
+                SECRET_KEY='s' * 40,
+                DATABASE_URL='mysql://127.0.0.1/students',
+                DATABASE_SSL_CA=ca_file.name,
+                RATELIMIT_STORAGE_URI='rediss://127.0.0.1:6379/0',
+                FACE_SANDBOX_ENABLED='true',
+                SMILE_ID_ENVIRONMENT='sandbox',
+                SMILE_ID_PARTNER_ID='synthetic-partner',
+                SMILE_ID_API_KEY='synthetic-api-key',
+                FACE_SANDBOX_TEST_STUDENT_IDS='SANDBOX-TEST-001',
+                FACE_CONSENT_NOTICE_URL='https://sandbox.example.test/privacy',
+                FACE_CONSENT_VERSION='synthetic-sandbox-v1',
+                FACE_CALLBACK_URL=(
+                    'https://sandbox.example.test/api/face/smile-id/callback'
+                ),
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('sandbox import ok', result.stdout)
 
 
 if __name__ == '__main__':

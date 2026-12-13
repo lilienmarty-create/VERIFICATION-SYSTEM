@@ -35,6 +35,32 @@ def upgrade_schema():
             )
             db.session.commit()
 
+    if 'face_verification_results' in table_names:
+        face_columns = {
+            column['name']
+            for column in inspect(db.engine).get_columns(
+                'face_verification_results',
+            )
+        }
+        if 'provider_job_id' not in face_columns:
+            db.session.execute(text(
+                'ALTER TABLE face_verification_results '
+                'ADD COLUMN provider_job_id VARCHAR(120)'
+            ))
+            db.session.commit()
+        face_indexes = {
+            index['name']
+            for index in inspect(db.engine).get_indexes(
+                'face_verification_results',
+            )
+        }
+        if 'uq_face_provider_job_id' not in face_indexes:
+            db.session.execute(text(
+                'CREATE UNIQUE INDEX uq_face_provider_job_id '
+                'ON face_verification_results (provider_job_id)'
+            ))
+            db.session.commit()
+
     if 'users' not in table_names:
         return
     user_indexes = {

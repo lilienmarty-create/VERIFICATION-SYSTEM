@@ -1046,6 +1046,38 @@ class StudentDatabaseWorkflowTests(unittest.TestCase):
             migration_db.session.close()
             engine.dispose()
 
+    def test_face_result_migration_adds_unique_provider_job_id(self):
+        engine = create_engine('sqlite://')
+        with engine.begin() as connection:
+            connection.execute(text(
+                'CREATE TABLE face_verification_results ('
+                'id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, '
+                'school_id INTEGER NOT NULL, provider VARCHAR(80), '
+                'outcome VARCHAR(40), reference VARCHAR(200), '
+                'created_at DATETIME)'
+            ))
+        migration_db = SimpleNamespace(engine=engine, session=Session(engine))
+        try:
+            with mock.patch('database.migrations.db', migration_db):
+                upgrade_schema()
+            columns = {
+                column['name']
+                for column in inspect(engine).get_columns(
+                    'face_verification_results',
+                )
+            }
+            indexes = {
+                index['name']
+                for index in inspect(engine).get_indexes(
+                    'face_verification_results',
+                )
+            }
+            self.assertIn('provider_job_id', columns)
+            self.assertIn('uq_face_provider_job_id', indexes)
+        finally:
+            migration_db.session.close()
+            engine.dispose()
+
     def test_face_provider_is_disabled_and_no_face_upload_is_offered_by_default(self):
         with app.app_context():
             self.assertIsNone(get_face_verification_provider())
@@ -1059,7 +1091,9 @@ class StudentDatabaseWorkflowTests(unittest.TestCase):
 
         response = student.get('/student/face-verification')
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b'no approved bank-style face-match and liveness provider connected', response.data)
+        self.assertIn(b'<h2>Face verification</h2>', response.data)
+        self.assertIn(b'does not collect, upload, store, or compare face images', response.data)
+        self.assertIn(b'School review (available)', response.data)
         self.assertNotIn(b'type="file"', response.data)
 
     def test_production_database_initialization_does_not_seed_demo_accounts(self):

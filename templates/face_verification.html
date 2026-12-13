@@ -1,21 +1,64 @@
 {% extends 'base.html' %}
 
-{% block title %}Final Face Verification{% endblock %}
+{% block title %}Verification options{% endblock %}
 
 {% block content %}
 <section class="panel">
-  <h1>Final face verification</h1>
-  {% if provider_configured %}
-    <p>Smile ID sandbox credentials are configured, but the student flow is not connected yet. Do not submit real student information or images through this prototype.</p>
+  <h1>Verification options</h1>
+  {% if sandbox_available %}
+    <p>The upload below is available only for an allowlisted synthetic sandbox test account. Normal student accounts cannot use it.</p>
   {% else %}
-    <p>Automated face scanning is not enabled. This system has no approved bank-style face-match and liveness provider connected, so it will not collect or compare a face image.</p>
+    <p>Face verification is being prepared as an optional future method, but it is not approved or enabled for student use. This page does not collect, upload, store, or compare face images.</p>
   {% endif %}
-  <p>No student can be approved automatically by face comparison. An authorized administrator must complete the school's non-biometric verification process.</p>
+
+  <div class="panel">
+    <h2>School review (available)</h2>
+    <p>An authorized school administrator can verify your information against the school's official records. This remains the available verification method.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Face verification</h2>
+    {% if sandbox_available %}
+      <p><strong>Restricted sandbox test only.</strong> Use only Smile ID's provider-approved fictitious test identity and sample images. Do not upload a real student's photo, school ID image, or any real person's biometric data.</p>
+      <p>Images are sent to Smile ID's sandbox for this test and are not persisted by this application. Uploads may be temporarily buffered while the request is processed. The comparison result will not approve your account.</p>
+      <a href="{{ consent_notice_url }}" target="_blank" rel="noopener noreferrer">Read the sandbox privacy notice</a>
+      <form method="post" enctype="multipart/form-data" class="form-grid">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>
+          Synthetic sandbox selfie (JPEG, up to 2 MB)
+          <input type="file" name="selfie_image" accept="image/jpeg" capture="user" required>
+        </label>
+        <label>
+          Provider-approved synthetic comparison portrait (JPEG, up to 2 MB)
+          <input type="file" name="comparison_image" accept="image/jpeg" required>
+        </label>
+        <label class="full-width">
+          Six to eight provider-approved synthetic liveness frames (JPEG, up to 2 MB each)
+          <input type="file" name="liveness_images" accept="image/jpeg" multiple required>
+        </label>
+        <label class="full-width">
+          <input type="checkbox" name="sandbox_consent" value="yes" required>
+          I have read the notice and confirm these are provider-approved synthetic sandbox test images, not images of a real student or other real person.
+        </label>
+        <div class="full-width">
+          <button class="button primary" type="submit">Submit synthetic sandbox test</button>
+        </div>
+      </form>
+      {% if face_result %}
+        <p>Latest sandbox test state: <strong>{{ face_result.outcome }}</strong>. It is not a school verification decision.</p>
+      {% endif %}
+    {% else %}
+      <p>This optional method is not enabled. It can only be considered after school approval and privacy, legal, guardian-consent, security, and retention reviews. A non-biometric alternative must remain available.</p>
+      <p><strong>No image upload is available.</strong> Do not send student photos by email or through another form for this feature.</p>
+    {% endif %}
+  </div>
+
+  <p>Face comparison, if approved in the future, will not by itself approve a student. An authorized administrator must still complete the school's verification process.</p>
 
   {% if student.status == 'VERIFIED' %}
     <div class="flash success">Your school has completed verification. You can now sign in and access the marketplace.</div>
   {% else %}
-    <p>Your registration is currently <strong>{{ student.status }}</strong>. A school administrator must complete the non-biometric review before marketplace access is allowed.</p>
+    <p>Your registration is currently <strong>{{ student.status }}</strong>. A school administrator must complete the review before marketplace access is allowed.</p>
     {% if current_user.is_authenticated and current_user.id == student.id %}
       <a class="button" href="{{ url_for('student_verification_status') }}">View verification status</a>
     {% endif %}

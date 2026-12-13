@@ -1,10 +1,17 @@
 import csv
+import hashlib
+import hmac
 import io
+import logging
 import os
+import re
+import secrets
 import uuid
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import click
+import requests
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import LoginManager, current_user, login_required, login_user, logout_user
 from flask_limiter import Limiter
@@ -17,8 +24,11 @@ from config import Config
 from database.migrations import upgrade_schema
 from database.models import (
     AdminAuditLog,
+    BiometricConsent,
+    FaceVerificationResult,
     MarketplaceProduct,
     OfficialStudentRecord,
+    OTPChallenge,
     School,
     SchoolAdmin,
     StudentCartItem,
@@ -29,11 +39,13 @@ from database.models import (
 )
 from database.seed import seed_data
 from verification.face_provider import get_face_verification_provider
+from verification.smile_id import SmileIDError
+from verification.sms_provider import SmsProviderError, get_sms_provider
 
 
 app = Flask(__name__)
 app.config.from_object(Config)
-CSRFProtect(app)
+csrf = CSRFProtect(app)
 limiter = Limiter(
     get_remote_address,
     app=app,
@@ -64,6 +76,14 @@ OFFICIAL_RECORD_FIELD_LIMITS = {
     'guardian_phone': 40,
 }
 MAX_OFFICIAL_RECORD_IMPORT_ROWS = 10000
+MAX_FACE_IMAGE_BYTES = 2 * 1024 * 1024
+MIN_LIVENESS_IMAGES = 6
+MAX_LIVENESS_IMAGES = 8
+OTP_CODE_LENGTH = 6
+OTP_TTL = timedelta(minutes=5)
+OTP_RESEND_COOLDOWN = timedelta(minutes=1)
+OTP_MAX_ATTEMPTS = 5
+logger = logging.getLogger(__name__)
 
 
 @app.before_request
@@ -82,7 +102,7 @@ def add_security_headers(response):
         "default-src 'self'; base-uri 'self'; object-src 'none'; "
         "frame-ancestors 'none'; form-action 'self'",
     )
-    if app.config['APP_ENV'] in {'production', 'demo'}:
+    if app.config['APP_ENV'] in {'production', 'demo', 'sandbox'}:
         response.headers.setdefault('Strict-Transport-Security', 'max-age=31536000')
     return response
 
@@ -94,7 +114,7 @@ def load_user(user_id):
 
 def initialize_database():
     with app.app_context():
-        if app.config['APP_ENV'] == 'production':
+        if app.config['APP_ENV'] in {'production', 'sandbox'}:
             return
         db.create_all()
         upgrade_schema()
@@ -269,15 +289,167 @@ def bootstrap_platform_admin():
     click.echo(f'Created initial school "{school_name}" and platform administrator "{email}".')
 
 
+def face_sandbox_available_for(user):
+    if not _is_allowlisted_sandbox_student(user):
+        return False
+    try:
+        return get_face_verification_provider() is not None
+    except ValueError:
+        logger.warning('Face sandbox configuration is invalid.')
+        return False
+
+
+def _is_allowlisted_sandbox_student(user):
+    allowed_student_ids = app.config['FACE_SANDBOX_TEST_STUDENT_IDS']
+    return user.student_id.upper() in allowed_student_ids
+
+
+def _read_face_image(field_name):
+    uploaded = request.files.get(field_name)
+    return _read_face_image_from_upload(uploaded, field_name)
+
+
+def start_sandbox_face_verification(user):
+    if not _is_allowlisted_sandbox_student(user):
+        return {'error': 'face_verification_disabled'}, 503
+    try:
+        provider = get_face_verification_provider()
+    except ValueError:
+        logger.warning('Face sandbox configuration is invalid.')
+        return {'error': 'face_verification_disabled'}, 503
+    if provider is None:
+        return {'error': 'face_verification_disabled'}, 503
+
+    latest = VerificationSession.query.filter_by(
+        user_id=user.id,
+        school_id=user.school_id,
+    ).order_by(VerificationSession.created_at.desc()).first()
+    if latest is None or not latest.record_match:
+        return {'error': 'school_record_match_required'}, 403
+
+    if request.form.get('sandbox_consent') != 'yes':
+        return {'error': 'sandbox_consent_required'}, 400
+    if set(request.files.keys()) != {
+        'selfie_image',
+        'comparison_image',
+        'liveness_images',
+    }:
+        return {'error': 'unexpected_sandbox_upload_fields'}, 400
+    liveness_uploads = request.files.getlist('liveness_images')
+    if not MIN_LIVENESS_IMAGES <= len(liveness_uploads) <= MAX_LIVENESS_IMAGES:
+        return {'error': 'six_to_eight_liveness_images_required'}, 400
+    try:
+        selfie_image = _read_face_image('selfie_image')
+        comparison_image = _read_face_image('comparison_image')
+        liveness_images = [
+            _read_face_image_from_upload(upload, f'liveness_image_{index}')
+            for index, upload in enumerate(liveness_uploads, start=1)
+        ]
+    except ValueError as exc:
+        return {'error': 'invalid_sandbox_image', 'message': str(exc)}, 400
+
+    reference = f'sandbox-{secrets.token_urlsafe(24)}'
+    consent_version = app.config['FACE_CONSENT_VERSION']
+    consent = BiometricConsent(
+        user_id=user.id,
+        school_id=user.school_id,
+        consented=True,
+        version=consent_version,
+    )
+    result_record = FaceVerificationResult(
+        user_id=user.id,
+        school_id=user.school_id,
+        provider='smile_id_sandbox',
+        outcome='SUBMITTING',
+        reference=reference,
+    )
+    db.session.add_all([consent, result_record])
+    db.session.commit()
+
+    consent_data = {
+        'granted': True,
+        'granted_at': consent.created_at.isoformat() + 'Z',
+        'notice_language': 'EN',
+        'notice_privacy_policy_url': app.config['FACE_CONSENT_NOTICE_URL'],
+    }
+    user_details = {
+        'given_names': 'Sandbox',
+        'last_name': 'Test Student',
+        'email': f'{reference}@example.invalid',
+    }
+    try:
+        provider_result = provider.submit_comparison(
+            selfie_image=selfie_image,
+            comparison_image=comparison_image,
+            comparison_image_type='PORTRAIT',
+            liveness_images=liveness_images,
+            consent=consent_data,
+            user_details=user_details,
+            callback_url=app.config['FACE_CALLBACK_URL'],
+            verification_reference=reference,
+        )
+    except (SmileIDError, requests.RequestException, ValueError):
+        result_record.outcome = 'SUBMISSION_FAILED'
+        db.session.commit()
+        logger.warning('Smile ID sandbox rejected a synthetic test submission.')
+        return {'error': 'face_sandbox_submission_failed'}, 502
+
+    result_record.provider_job_id = provider_result['job_id']
+    result_record.outcome = 'SUBMITTED'
+    db.session.commit()
+    return {
+        'status': 'SUBMITTED',
+        'message': (
+            'Synthetic sandbox submission accepted. This result does not verify '
+            'or approve your school account.'
+        ),
+    }, 202
+
+
+def _read_face_image_from_upload(uploaded, field_name):
+    if uploaded is None or not uploaded.filename:
+        raise ValueError(f'{field_name} is required.')
+    content = uploaded.stream.read(MAX_FACE_IMAGE_BYTES + 1)
+    if len(content) > MAX_FACE_IMAGE_BYTES:
+        raise ValueError(f'{field_name} exceeds the 2 MB sandbox limit.')
+    if (
+        len(content) < 4
+        or not content.startswith(b'\xff\xd8')
+        or not content.endswith(b'\xff\xd9')
+    ):
+        raise ValueError(f'{field_name} must be a JPEG image.')
+    return content
+
+
 def handle_student_face_verification(user):
-    provider_configured = get_face_verification_provider() is not None
+    sandbox_available = face_sandbox_available_for(user)
     if request.method == 'POST':
-        if not provider_configured:
-            flash('Automated face verification is not configured. Your school must complete the non-biometric review before access is granted.', 'warning')
+        if not sandbox_available:
+            flash(
+                'Face verification is not enabled. Continue with school review.',
+                'warning',
+            )
+        else:
+            result, status_code = start_sandbox_face_verification(user)
+            flash(
+                result.get(
+                    'message',
+                    'Sandbox submission could not be completed. No account status was changed.',
+                ),
+                'success' if status_code == 202 else 'warning',
+            )
+        return redirect(url_for('student_face_verification'))
+    latest_face_result = FaceVerificationResult.query.filter_by(
+        user_id=user.id,
+        school_id=user.school_id,
+        provider='smile_id_sandbox',
+    ).order_by(FaceVerificationResult.created_at.desc()).first()
     return render_template(
         'face_verification.html',
         student=user,
-        provider_configured=provider_configured,
+        sandbox_available=sandbox_available,
+        consent_notice_url=app.config['FACE_CONSENT_NOTICE_URL'],
+        face_result=latest_face_result,
     )
 
 
@@ -677,6 +849,11 @@ def student_cart_remove(item_id):
 
 @app.route('/student/face-verification', methods=['GET', 'POST'])
 @login_required
+@limiter.shared_limit(
+    '3 per hour',
+    scope='student_face_verification',
+    methods=['POST'],
+)
 def student_face_verification():
     if current_user.role != 'student':
         return redirect(url_for('admin_dashboard'))
@@ -1478,10 +1655,73 @@ def api_student_verify_record():
 def api_student_send_otp():
     if current_user.role != 'student':
         return jsonify(error='student_account_required'), 403
+    provider = get_sms_provider()
+    if provider is None:
+        return jsonify(error='otp_delivery_not_configured'), 503
+
+    latest = VerificationSession.query.filter_by(
+        user_id=current_user.id,
+        school_id=current_user.school_id,
+    ).order_by(VerificationSession.created_at.desc()).first()
+    if (
+        latest is None
+        or not latest.record_match
+        or current_user.status not in {'PENDING', 'VERIFIED'}
+    ):
+        return jsonify(error='school_record_match_required'), 403
+
+    record = OfficialStudentRecord.query.filter_by(
+        school_id=current_user.school_id,
+        index_number=current_user.index_number,
+    ).first()
+    if record is None or not record.guardian_phone:
+        return jsonify(error='registered_guardian_contact_unavailable'), 403
+
+    now = datetime.utcnow()
+    recent_challenge = OTPChallenge.query.filter_by(
+        user_id=current_user.id,
+        session_id=latest.id,
+    ).order_by(OTPChallenge.created_at.desc()).first()
+    if (
+        recent_challenge is not None
+        and recent_challenge.created_at is not None
+        and recent_challenge.created_at > now - OTP_RESEND_COOLDOWN
+    ):
+        return jsonify(error='otp_resend_cooldown'), 429
+
+    code = f'{secrets.randbelow(10 ** OTP_CODE_LENGTH):0{OTP_CODE_LENGTH}d}'
+    message = f'Your school verification code is {code}. It expires in 5 minutes.'
+    challenge = OTPChallenge(
+        user_id=current_user.id,
+        session_id=latest.id,
+        guardian_phone=record.guardian_phone,
+        otp_hash='',
+        expires_at=now + OTP_TTL,
+        attempts=0,
+    )
+    OTPChallenge.query.filter_by(
+        user_id=current_user.id,
+        verified=False,
+    ).update({'expires_at': now})
+    db.session.add(challenge)
+    db.session.flush()
+    challenge.otp_hash = _hash_otp(challenge.id, current_user.id, code)
+    db.session.commit()
+    try:
+        provider.send_sms(
+            phone_number=record.guardian_phone,
+            message=message,
+        )
+    except SmsProviderError:
+        challenge.expires_at = datetime.utcnow()
+        db.session.commit()
+        logger.warning('Sandbox SMS provider rejected a student OTP request.')
+        return jsonify(error='otp_delivery_failed'), 502
+
     return jsonify(
-        error='otp_delivery_not_configured',
-        message='Guardian OTP is unavailable until an approved delivery provider is configured.',
-    ), 503
+        message='A verification code was sent to the guardian contact on the school record.',
+        expires_in_seconds=int(OTP_TTL.total_seconds()),
+    ), 200
 
 
 @app.route('/api/student/verify-otp', methods=['POST'])
@@ -1490,21 +1730,103 @@ def api_student_send_otp():
 def api_student_verify_otp():
     if current_user.role != 'student':
         return jsonify(error='student_account_required'), 403
+    if get_sms_provider() is None:
+        return jsonify(error='otp_delivery_not_configured'), 503
+
+    body = api_json_body()
+    code = body.get('code') if body else None
+    if not isinstance(code, str) or not re.fullmatch(r'\d{6}', code):
+        return jsonify(error='invalid_otp_code'), 400
+
+    challenge = OTPChallenge.query.filter_by(
+        user_id=current_user.id,
+        verified=False,
+    ).order_by(OTPChallenge.created_at.desc()).first()
+    if challenge is None:
+        return jsonify(error='otp_challenge_not_found'), 404
+
+    now = datetime.utcnow()
+    if challenge.expires_at <= now or challenge.attempts >= OTP_MAX_ATTEMPTS:
+        challenge.expires_at = now
+        db.session.commit()
+        return jsonify(error='otp_challenge_expired'), 400
+
+    challenge.attempts += 1
+    expected_hash = _hash_otp(challenge.id, current_user.id, code)
+    if not hmac.compare_digest(challenge.otp_hash, expected_hash):
+        if challenge.attempts >= OTP_MAX_ATTEMPTS:
+            challenge.expires_at = now
+        db.session.commit()
+        return jsonify(error='invalid_otp_code'), 400
+
+    challenge.verified = True
+    db.session.commit()
     return jsonify(
-        error='otp_delivery_not_configured',
-        message='Guardian OTP verification is unavailable until an approved delivery provider is configured.',
-    ), 503
+        verified=True,
+        status=current_user.status,
+        message='Phone access confirmed. School review is still required for verification.',
+    ), 200
+
+
+def _hash_otp(challenge_id, user_id, code):
+    secret_key = app.config['OTP_HASH_SECRET'].encode('utf-8')
+    message = f'{challenge_id}:{user_id}:{code}'.encode('utf-8')
+    return hmac.new(secret_key, message, hashlib.sha256).hexdigest()
 
 
 @app.route('/api/student/face-verification', methods=['POST'])
 @login_required
+@limiter.shared_limit(
+    '3 per hour',
+    scope='student_face_verification',
+)
 def api_student_face_verification():
     if current_user.role != 'student':
         return jsonify(error='student_account_required'), 403
-    return jsonify(
-        error='face_verification_disabled',
-        message='Automated face verification is disabled; use the school’s non-biometric review.',
-    ), 503
+    result, status_code = start_sandbox_face_verification(current_user)
+    return jsonify(result), status_code
+
+
+@app.route('/api/face/smile-id/callback', methods=['POST'])
+@csrf.exempt
+@limiter.limit('30 per minute')
+def api_smile_id_face_callback():
+    if (
+        app.config['APP_ENV'] not in {'development', 'test', 'sandbox'}
+        or not app.config['FACE_SANDBOX_ENABLED']
+        or app.config['SMILE_ID_ENVIRONMENT'] != 'sandbox'
+    ):
+        return jsonify(error='face_verification_disabled'), 503
+    try:
+        provider = get_face_verification_provider()
+    except ValueError:
+        logger.warning('Smile ID sandbox callback configuration is invalid.')
+        return jsonify(error='face_verification_disabled'), 503
+    if provider is None:
+        return jsonify(error='face_verification_disabled'), 503
+
+    signature = request.headers.get('Response-Signature', '')
+    timestamp = request.headers.get('Response-Timestamp', '')
+    if not provider.verify_webhook_signature(
+        timestamp=timestamp,
+        signature=signature,
+    ):
+        return jsonify(error='invalid_provider_signature'), 401
+
+    job_id = request.headers.get('smileid-job-id')
+    payload = request.get_json(silent=True)
+    if not job_id or not isinstance(payload, dict):
+        return jsonify(error='invalid_provider_callback'), 400
+    result_record = FaceVerificationResult.query.filter_by(
+        provider='smile_id_sandbox',
+        provider_job_id=job_id,
+    ).first()
+    if result_record is None:
+        return jsonify(error='unknown_provider_job'), 404
+
+    result_record.outcome = 'RESULT_RECEIVED'
+    db.session.commit()
+    return jsonify(accepted=True), 200
 
 
 @app.route('/api/student/verification-status')

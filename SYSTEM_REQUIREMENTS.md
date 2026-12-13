@@ -75,7 +75,7 @@ The application uses a persistent relational database through Flask-SQLAlchemy. 
 - `student_guardians`: guardian records linked to official student records.
 - `verification_sessions`: record-match outcome, status, reason, reviewer, and timestamp.
 - `otp_challenges`: hashed OTP challenge metadata (no OTP delivery configured in this prototype).
-- `biometric_consents`, `face_verification_results`: consent and provider outcome metadata; automated face provider is currently disabled.
+- `biometric_consents`, `face_verification_results`: consent and sandbox provider outcome metadata. Real-student face verification is not implemented or authorized.
 - `marketplace_products`: products, prices, stock, and active status scoped to one school.
 - `student_cart_items`: each student's selected product quantities, with one cart row per student/product.
 - `admin_audit_logs`: school-scoped import, registration, and review actions.
@@ -142,6 +142,11 @@ The application uses a persistent relational database through Flask-SQLAlchemy. 
   `flask --app app bootstrap-platform-admin` if no platform administrator
   exists. This project still has only its current hand-written schema upgrades;
   review and back up the database before every production schema change.
+- A dedicated `APP_ENV=sandbox` app import also leaves its persistent schema
+  unchanged. Back up the sandbox database and run
+  `flask --app app initialize-database` explicitly for initial setup or schema
+  upgrades. Sandbox hosting requires MySQL with CA-verified TLS and a
+  `rediss://` rate-limit URI.
 - A production deployment is still blocked until the account owner has an
   approved budget and the AWS app host, RDS MySQL database, Redis service, and
   RDS CA bundle are provisioned. Do not use real student data in local tests.
@@ -181,6 +186,10 @@ The application uses a persistent relational database through Flask-SQLAlchemy. 
 - OTP confirms access to the phone number only.
 - The full guardian number must not be exposed to unauthorized users.
 - Reused plain-text OTPs must never be stored.
+- The Africa's Talking client is hard-coded to its sandbox endpoint and uses only its `sandbox` username.
+- OTP delivery is disabled by default and can be explicitly enabled only in `development` or `test`; `demo` and `production` always fail closed, even when credentials and the opt-in flag are set.
+- A request requires a matched school record and sends only to that record's guardian phone. OTP challenges are HMAC-hashed with a dedicated `OTP_HASH_SECRET`, expire after five minutes, allow at most five attempts, and have a one-minute resend cooldown.
+- OTP confirmation proves phone access only and does not change the student's school verification status. Provider tests use mocks; no live SMS has been sent.
 
 ### 7.3 Optional facial verification
 - To be enabled only after school approval, privacy review, legal review, and consent.
@@ -188,12 +197,15 @@ The application uses a persistent relational database through Flask-SQLAlchemy. 
 - Prefer not to store raw face images or templates.
 - Keep only minimal provider reference, outcome, and audit metadata.
 - Do not build an unreviewed face-recognition database.
-- The current prototype has no biometric provider configured and must not claim to perform face matching or liveness detection. Students remain pending until the school completes the non-biometric review.
+- The public demo has no biometric provider configured and must not claim to perform face matching or liveness detection. Students remain pending until the school completes its review.
 - The selected initial provider for sandbox evaluation is Smile ID SmartSelfie Compare. Its documented flow is an asynchronous REST API, not a hosted web session.
-- The sandbox client in `verification/smile_id.py` obtains a short-lived token, submits selfie/reference images and 6-8 active-liveness frames in memory, and validates Smile ID's HMAC-SHA256 callback signature. It never writes submitted images to disk.
-- The Smile ID client is sandbox-only and uses `SMILE_ID_PARTNER_ID`, `SMILE_ID_API_KEY`, and `SMILE_ID_ENVIRONMENT=sandbox`; never put credentials in source control or use production credentials with this prototype.
-- Smile ID webhook signatures are checked with constant-time HMAC comparison and timestamps older than five minutes, future-dated, or malformed are rejected. The app does not yet expose a public webhook handler or connect submitted image jobs to student status.
-- The student route does not yet capture or submit images, process webhook results, or change account status based on Smile ID. No live sandbox request has been made; tests mock the HTTP service.
+- The sandbox client in `verification/smile_id.py` obtains a short-lived token, submits selfie/reference images and requires 6-8 liveness frames for this app's active-liveness test path (Smile ID's API describes those frames as optional), and validates Smile ID's HMAC-SHA256 callback signature. The application does not retain image bytes in database records; web-server request handling may transiently buffer uploads.
+- The Smile ID client is sandbox-only and requires `SMILE_ID_PARTNER_ID`, `SMILE_ID_API_KEY`, and an explicit `SMILE_ID_ENVIRONMENT=sandbox`; it rejects missing/non-sandbox environment settings and non-sandbox API hosts. Never put credentials in source control or use production credentials with this prototype.
+- Smile ID webhook signatures are checked with constant-time HMAC comparison and timestamps older than five minutes, future-dated, or malformed are rejected. A callback route correlates only known sandbox job IDs; it records receipt state but does not approve or change student status.
+- The face submission route is available only in explicit `development`/`test` mode or the separately hardened `sandbox` environment, with an exact configured synthetic test-ID allowlist. It requires a matched school record, a checkbox confirmation, JPEGs, and HTTPS notice/callback configuration. The public demo and production stay disabled.
+- `APP_ENV=sandbox` requires a separate host, MySQL with CA-verified TLS, shared Redis rate-limit storage, a strong secret key, Smile ID sandbox credentials, an exact synthetic-ID allowlist, consent version, and HTTPS notice/callback URLs. It uses secure cookies, does not seed demo data, and throttles the browser submission route. Configure credentials only in that host's private secret store and use only provider-approved fictitious test fixtures. The public demo must never host this flow.
+- Before any remote sandbox test, use a separate database and host, keep credentials private, obtain provider-approved fictitious test fixtures, and configure a controlled HTTPS callback. School approval alone is not permission to collect biometrics. Real-student use is not in scope and requires separate legal/privacy/security review, consent design, production architecture, and production credentials; never enable it by simply setting a flag.
+- SMS OTP is available only in explicitly opted-in `development`/`test` with sandbox configuration; it is unavailable in the public demo and production. Tests mock provider HTTP; no live sandbox request has been made.
 - Only Smile ID's fictitious sandbox test identities may be used for vendor testing. Real student data and images must not be sent until school/legal approval, minor/guardian requirements, reference-image authorization, retention and residency, and a safe consent flow have been confirmed.
 
 ## 12. Current prototype operation
@@ -211,7 +223,7 @@ The application uses a persistent relational database through Flask-SQLAlchemy. 
 - CSV record imports are limited to 10,000 rows, validate headers and field lengths, skip incomplete/duplicate rows (including duplicates within the same file), reject malformed CSV before saving any records, and commit the valid batch with its audit event in one transaction.
 - Registration audit events do not include student names, student IDs, index numbers, or guardian phone numbers.
 - A guardian OTP delivery service is not configured. The prototype does not generate or display fake OTP codes.
-- Automated facial matching and liveness detection are not activated in student registration. A school administrator must use the manual/non-biometric review before approving an account.
+- Automated facial matching and liveness detection are not activated in student registration or the public demo. The isolated sandbox submission is for provider-approved fictitious test accounts only and never approves a student. A school administrator remains responsible for manual/non-biometric review.
 - School administrators must provide a reason when approving, rejecting, suspending, reactivating, or returning a student to manual review. Students can review status decisions in their verification history.
 - The Smile ID API requirements are documented at [Compare API](https://docs.usesmileid.com/api-reference/products/smartselfie-compare/compare-a-selfie-to-an-image.md), [V3 token API](https://docs.usesmileid.com/api-reference/set-up/access.md), and [Webhook signatures](https://docs.usesmileid.com/developer-resources/essentials/verification-webhooks/receive-webhooks.md).
 - Demo credentials are for local testing only and must be changed or removed before deployment.
@@ -221,8 +233,8 @@ The browser-compatible JSON API uses the same Flask session cookie and CSRF prot
 
 - `POST /api/student/register` accepts a JSON registration object, checks the selected active school's official record, creates a pending or manual-review account, writes verification history and an audit event, and signs the student in.
 - `POST /api/student/verify-record` returns the signed-in student's stored record-match result and status.
-- `POST /api/student/send-otp` and `POST /api/student/verify-otp` return `503` until an approved SMS provider and delivery process are configured. They do not generate or expose a pretend code.
-- `POST /api/student/face-verification` returns `503` while biometric processing is disabled; it does not transmit or store images.
+- `POST /api/student/send-otp` and `POST /api/student/verify-otp` return `503` by default and in `demo`/`production`. In `development`/`test`, both require explicit sandbox opt-in and credentials; sending additionally requires a matched school record and targets only its official guardian phone. Verification does not approve the student.
+- `POST /api/student/face-verification` remains `503` unless an exact synthetic student-ID allowlist, sandbox credentials, explicit sandbox opt-in, consent notice, and HTTPS callback are configured. The submit flow accepts only synthetic JPEGs and 6–8 liveness frames, stores no image bytes locally, and never changes student verification status. `POST /api/face/smile-id/callback` accepts only signed sandbox callbacks for known provider job IDs.
 - `GET /api/student/verification-status` returns the signed-in student's bounded verification history.
 - `POST /api/student/login` authenticates a student by Student ID and password, applying the normal session, CSRF, and rate-limit protections.
 - `GET /api/student/profile` returns the signed-in student's non-guardian profile fields.
